@@ -1,0 +1,183 @@
+/*INTEGRANTES DEL EQUIPO
+Harada Perez Mariana
+Trinidad Martínez Jimena
+Vazquez García Alan Osvaldo
+*/
+
+#include <iostream>
+#include <sstream>
+#include <vector>
+#include <string>
+#include <cctype>
+#include <map>
+
+// ==================================================================================
+// ESTRUCTURAS DE DATOS INICIALES
+// ==================================================================================
+
+// Define la unidad mínima de información (Token) con su categoría y su texto original.
+struct Token {
+    std::string type;  // Ejemplo: "NUMBER", "OPERATOR", "IDENTIFIER"
+    std::string value; // Ejemplo: "10", "+", "x"
+};
+
+// Diccionario de palabras que el lenguaje ya tiene apartadas para funciones específicas.
+std::map<std::string, std::string> reservedWords = {
+    {"print","PRINT"}, {"if","IF"}, {"else","ELSE"}, {"while","WHILE"},
+    {"begin","BEGIN"}, {"end","END"}, {"mariana","MARIANA"}, {"jimena","JIMENA"},
+    {"osvaldo","OSVALDO"}, {"MARIANA","MARIANA"}, {"JIMENA","JIMENA"}, {"OSVALDO","OSVALDO"},
+};
+
+// Tabla de símbolos: Mapa global para registrar y validar la existencia de variables.
+std::map<std::string, int> symbolTable;
+
+// ==================================================================================
+// FASE 1: ANÁLISIS LÉXICO (LEXER)
+// Transforma el string de entrada en una lista (vector) de objetos Token.
+// ==================================================================================
+std::vector<Token> lexicalAnalysis(const std::string &sourceCode) {
+    std::vector<Token> tokens;
+    std::istringstream stream(sourceCode); // Permite leer el string como si fuera un archivo
+    char ch;
+
+    while (stream >> ch) { // Lee el siguiente carácter saltando espacios en blanco automáticamente
+        
+        // 1. Detección de Números
+        if (std::isdigit(ch)) {
+            std::string number(1, ch);
+            // Mira el siguiente carácter sin extraerlo; si es dígito, lo concatena al número actual
+            while (stream.peek() != EOF && std::isdigit(stream.peek())) {
+                number += stream.get();
+            }
+            tokens.push_back({"NUMBER", number});
+        } 
+        
+        // 2. Detección de Operadores Matemáticos
+        else if (ch == '+' || ch == '-' || ch == '*' || ch == '/') {
+            tokens.push_back({"OPERATOR", std::string(1, ch)});
+        } 
+        
+        // 3. Detección de Delimitadores (Paréntesis)
+        else if (ch == '(' || ch == ')') {
+            tokens.push_back({"PARENTHESIS", std::string(1, ch)});
+        } 
+        
+        // 4. Detección de Palabras (Identificadores o Reservadas)
+        else if(std::isalpha(ch)){
+            std::string word(1,ch);
+            // Lee caracteres alfanuméricos para formar la palabra completa
+            while(stream.peek() != EOF && (std::isalnum(stream.peek()) || stream.peek() == '-')){
+                word += stream.get();
+            }
+
+            // Verifica si la palabra es una "Reservada" consultando el mapa inicial
+            if(reservedWords.count(word)){
+                tokens.push_back({reservedWords[word], word});
+            } else {
+                // Si no es reservada, es un nombre de variable (IDENTIFIER)
+                tokens.push_back({"IDENTIFIER", word});
+                symbolTable[word] = 0; // Se registra en la tabla de símbolos (declaración implícita)
+            }
+            
+            // Regla específica: Si es reservada, el código lanza un error (bloqueo preventivo)
+            if(reservedWords.count(word)){
+                throw std::runtime_error("' "+word + " ' es palabra reservada.");
+            }
+        }
+        
+        // 5. Manejo de errores léxicos
+        else if (std::isspace(ch)) {
+            continue; // Ignora espacios adicionales
+        } else {
+            throw std::runtime_error("Caracter desconocido: " + std::string(1, ch));
+        }
+    }
+    return tokens;
+}
+
+// ==================================================================================
+// FASE 2: ANÁLISIS SINTÁCTICO (PARSER)
+// Organiza los tokens en un Árbol de Sintaxis Abstracta (AST) siguiendo reglas gramaticales.
+// ==================================================================================
+
+// Estructura del Nodo del Árbol (AST)
+struct ASTNode {
+    std::string value; 
+    ASTNode *left;   // Hijo para operando izquierdo
+    ASTNode *right;  // Hijo para operando derecho
+    ASTNode(const std::string &val) : value(val), left(nullptr), right(nullptr) {}
+};
+
+// Prototipo de la función principal de expresión para permitir recursividad
+ASTNode* parseExpression(std::vector<Token>::iterator &it, std::vector<Token>::iterator end);
+
+// Nivel 3 de jerarquía: Factores (Números, Identificadores o lo que hay entre paréntesis)
+ASTNode* parseFactor(std::vector<Token>::iterator &it, std::vector<Token>::iterator end) {
+    if (it == end) throw std::runtime_error("Expresion incompleta");
+
+    if (it->type == "NUMBER" || it->type == "IDENTIFIER") {
+        ASTNode *node = new ASTNode(it->value);
+        ++it; // Avanza al siguiente token
+        return node;
+    }
+
+    if (it->type == "PARENTHESIS" && it->value == "(") {
+        ++it; // Salta '('
+        ASTNode *node = parseExpression(it, end); // Evalúa el contenido como una nueva expresión
+        if (it == end || it->value != ")") throw std::runtime_error("Parentesis desbalanceados");
+        ++it; // Salta ')'
+        return node;
+    }
+    throw std::runtime_error("Sintaxis invalida");
+}
+
+// Nivel 2 de jerarquía: Términos (Multiplicación y División)
+ASTNode* parseTerm(std::vector<Token>::iterator &it, std::vector<Token>::iterator end) {
+    ASTNode *node = parseFactor(it, end);
+    while (it != end && (it->value == "*" || it->value == "/")) {
+        ASTNode *newNode = new ASTNode(it->value);
+        ++it;
+        newNode->left = node; // El nodo anterior se vuelve hijo izquierdo
+        newNode->right = parseFactor(it, end); // El siguiente factor es el hijo derecho
+        node = newNode; // El operador sube como nueva raíz local
+    }
+    return node;
+}
+
+// Nivel 1 de jerarquía: Expresiones (Suma y Resta)
+ASTNode* parseExpression(std::vector<Token>::iterator &it, std::vector<Token>::iterator end) {
+    ASTNode *node = parseTerm(it, end);
+    while (it != end && (it->value == "+" || it->value == "-")) {
+        ASTNode *newNode = new ASTNode(it->value);
+        ++it;
+        newNode->left = node;
+        newNode->right = parseTerm(it, end);
+        node = newNode;
+    }
+    return node;
+}
+
+// Inicia el proceso de parsing desde el primer token
+ASTNode* parse(std::vector<Token> &tokens) {
+    auto it = tokens.begin();
+    return parseExpression(it, tokens.end());
+}
+
+// ==================================================================================
+// FASE 3: ANÁLISIS SEMÁNTICO
+// Verifica que la lógica sea correcta (por ejemplo, que las variables existan).
+// ==================================================================================
+void semanticAnalysis(ASTNode *root) {
+    if (!root) return;
+
+    // Si el nodo no es un número ni un operador, debe ser una variable.
+    if (!std::isdigit(root->value[0]) && root->value != "+" && root->value != "-" && root->value != "*" && root->value != "/") {
+        // Busca en la tabla de símbolos. Si no está, la variable nunca fue declarada/vista.
+        if (symbolTable.find(root->value) == symbolTable.end()) {
+            throw std::runtime_error("Error semantico: Variable no definida: " + root->value);
+        }
+    }
+    // Recorrido recursivo para validar todo el árbol
+    semanticAnalysis(root->left);
+    semanticAnalysis(root->right);
+}
